@@ -47,13 +47,17 @@ def main() -> None:
         print("no WAV/FLAC files found", file=sys.stderr)
         sys.exit(1)
 
-    print(f"Scoring {len(files)} file(s) against {args.reference.name} "
-          f"[mode={args.mode}, workers={args.workers}]\n")
+    print(
+        f"Scoring {len(files)} file(s) against {args.reference.name} "
+        f"[mode={args.mode}, workers={args.workers}]\n"
+    )
 
     results: list[tuple[str, float | str]] = []
 
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        futures = {pool.submit(score_one, args.reference, f, args.mode): f for f in files}
+        futures = {
+            pool.submit(score_one, args.reference, f, args.mode): f for f in files
+        }
         for future in as_completed(futures):
             name, result = future.result()
             if isinstance(result, float):
@@ -73,8 +77,10 @@ def main() -> None:
 
     numeric = [r for _, r in results if isinstance(r, float)]
     if numeric:
-        print(f"\nMin: {min(numeric):.4f}  Max: {max(numeric):.4f}  "
-              f"Mean: {sum(numeric)/len(numeric):.4f}")
+        print(
+            f"\nMin: {min(numeric):.4f}  Max: {max(numeric):.4f}  "
+            f"Mean: {sum(numeric) / len(numeric):.4f}"
+        )
 
 
 if __name__ == "__main__":

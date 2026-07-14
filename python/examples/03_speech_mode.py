@@ -24,8 +24,10 @@ signal = (
     + 0.1 * np.sin(2 * np.pi * 600 * t)
 )
 
+
 def wrap(arr: np.ndarray, rate: int = SPEECH_RATE) -> AudioSamples:
     return AudioSamples.new_mono(arr.astype(np.float64), rate)
+
 
 # ── identity ──────────────────────────────────────────────────────────────────
 
@@ -51,4 +53,6 @@ signal_48k = (
 )
 ref_48k = wrap(signal_48k, 48_000)
 score_48k = visqol(ref_48k, ref_48k, mode="speech")
-print(f"Identical (48 kHz input, speech mode):  MOS-LQO = {score_48k:.4f}  (should be 5.0)")
+print(
+    f"Identical (48 kHz input, speech mode):  MOS-LQO = {score_48k:.4f}  (should be 5.0)"
+)

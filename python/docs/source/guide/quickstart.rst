@@ -66,7 +66,9 @@ Parallel Scoring
 ----------------
 
 The GIL is released while ViSQOL computes, so many pairs can be scored
-concurrently with a thread pool:
+concurrently with a thread pool — file paths, in-memory ``AudioSamples``
+objects, and a single ``AudioSamples`` shared across calls (e.g. one clean
+reference scored against many candidates) are all safe to use this way:
 
 .. code-block:: python
 
@@ -77,3 +79,7 @@ concurrently with a thread pool:
 
    with ThreadPoolExecutor() as pool:
        scores = list(pool.map(lambda p: visqol(*p), pairs))
+
+   # A single shared reference, scored concurrently against many candidates:
+   with ThreadPoolExecutor() as pool:
+       scores = list(pool.map(lambda deg: visqol(reference, deg), candidates))

@@ -13,7 +13,7 @@
 use audio_samples::operations::ResamplingQuality;
 use audio_samples::operations::types::MonoConversionMethod;
 use audio_samples::{
-    AudioChannelOps, AudioData, AudioProcessing, AudioSamples, AudioTypeConversion, StandardSample,
+    AudioChannelOps, AudioProcessing, AudioSamples, AudioTypeConversion, StandardSample,
 };
 use core::num::NonZeroU32;
 
@@ -22,25 +22,14 @@ use crate::error::AudioQoEResult;
 /// wav2vec2 feature-extractor total stride; input length must be a multiple.
 const PADDING_MULTIPLE: usize = 320;
 /// SCOREQ operates at 16 kHz.
-const TARGET_SR: u32 = 16_000;
+const TARGET_SR: NonZeroU32 = audio_samples::sample_rate!(16_000);
 
 /// Produce the model input vector: 16 kHz mono f32, padded to a multiple of 320.
 pub(crate) fn to_model_input<T: StandardSample>(
     audio: &AudioSamples<'_, T>,
 ) -> AudioQoEResult<Vec<f32>> {
-    let mono = audio.as_f32().to_mono(MonoConversionMethod::Average)?;
-    let mono = if mono.sample_rate().get() == TARGET_SR {
-        mono
-    } else {
-        let sr = NonZeroU32::new(TARGET_SR).expect("16000 is non-zero");
-        mono.resample(sr, ResamplingQuality::High)?
-    };
 
-    let mut samples = match &mono.data {
-        AudioData::Mono(m) => m.as_view().to_vec(),
-        AudioData::Multi(_) => unreachable!("to_mono guarantees a mono signal"),
-    };
-
+    let mut samples = audio.as_f32().to_mono(MonoConversionMethod::Average)?.resample(TARGET_SR, ResamplingQuality::High)?.as_vec();
     let remainder = samples.len() % PADDING_MULTIPLE;
     if remainder != 0 {
         samples.resize(samples.len() + (PADDING_MULTIPLE - remainder), 0.0);

@@ -4,12 +4,12 @@ build-backend = "maturin"
 
 [project]
 name = "audio-samples-qoe"
-description = "Perceptual audio quality metrics (ViSQOL MOS-LQO) — pure-Rust implementation with Python bindings"
+description = "Perceptual audio quality metrics (ViSQOL MOS-LQO and SCOREQ) — pure-Rust implementation with Python bindings"
 readme = "python/README.md"
 requires-python = ">=3.10"
 authors = [{ name = "Jack Geraghty", email = "jgeraghty049@gmail.com" }]
 license = "MIT"
-keywords = ["audio", "quality", "visqol", "mos", "speech", "dsp"]
+keywords = ["audio", "quality", "visqol", "scoreq", "mos", "speech", "dsp"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
@@ -36,7 +36,7 @@ Repository = "https://github.com/jmg049/audio_samples_qoe"
 Documentation = "https://github.com/jmg049/audio_samples_qoe"
 
 [tool.maturin]
-features = ["python"]
+features = ["python", "scoreq"]
 module-name = "audio_samples_qoe._native"
 python-source = "python"
 
@@ -45,7 +45,7 @@ dev = ["pytest>=8"]
 # Dataset evaluation, benchmarking, and notebook tooling.
 eval = [
     "matplotlib>=3.10.9",
-    "pandas>=3.0.3",
+    "pandas==3.0.3",
     "scikit-learn>=1.9.0",
     "seaborn>=0.13.2",
     "ipykernel>=7.3.0",

@@ -3,20 +3,24 @@
 //! Compiled into the private extension module `audio_samples_qoe._native`
 //! (gated behind the `python` Cargo feature). The public, documented, typed
 //! API lives in the `audio_samples_qoe` Python package next to this crate —
-//! it dispatches paths and `audio_samples.AudioSamples` objects down to the
-//! `_score` and `_read` functions defined here.
+//! it forwards `audio_samples.AudioSamples` objects and paths straight
+//! through to the functions defined here. Every entry point takes an
+//! `audio_samples.AudioSamples` instance or a path directly; paths are
+//! decoded via `audio_samples.read()`.
 
 use std::num::NonZeroU32;
-use std::path::PathBuf;
 
 use audio_samples::{AudioData, AudioSamples};
 use ndarray::{ArrayViewD, Ix1, Ix2};
-use numpy::{AllowTypeChange, IntoPyArray, PyArrayLikeDyn};
+use numpy::{AllowTypeChange, PyArrayLikeDyn};
 use pyo3::create_exception;
-use pyo3::exceptions::{PyException, PyIOError, PyValueError};
+use pyo3::exceptions::{PyException, PyIOError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyString;
 
 use crate::{AudioQoEError, AudioSamplesQoE, VisqolOptions};
+#[cfg(feature = "scoreq")]
+use crate::{Scoreq, ScoreqDomain, ScoreqMode};
 
 create_exception!(
     _native,
@@ -29,10 +33,24 @@ create_exception!(
      ``TypeError`` instead, and unreadable files raise ``OSError``."
 );
 
+#[cfg(feature = "scoreq")]
+create_exception!(
+    _native,
+    ScoreqError,
+    PyException,
+    "Raised when the SCOREQ computation itself fails.\n\n\
+     This covers errors inside the metric pipeline — e.g. model-weight\n\
+     download failures or calling ``predict``/``predict_ref`` on a model\n\
+     loaded for the other mode. Invalid arguments raise ``ValueError`` or\n\
+     ``TypeError`` instead, and unreadable files raise ``OSError``."
+);
+
 /// Map a core-library error onto the appropriate Python exception type.
 fn qoe_err(e: AudioQoEError) -> PyErr {
     match e {
         AudioQoEError::IOError(io) => PyIOError::new_err(io.to_string()),
+        #[cfg(feature = "scoreq")]
+        AudioQoEError::ScoreqError(msg) => ScoreqError::new_err(msg),
         other => VisqolError::new_err(other.to_string()),
     }
 }
@@ -43,6 +61,28 @@ fn options_for_mode(mode: &str) -> PyResult<VisqolOptions> {
         "speech" => Ok(VisqolOptions::speech()),
         other => Err(PyValueError::new_err(format!(
             "mode must be 'audio' or 'speech', got {other:?}"
+        ))),
+    }
+}
+
+#[cfg(feature = "scoreq")]
+fn scoreq_domain(domain: &str) -> PyResult<ScoreqDomain> {
+    match domain {
+        "natural" => Ok(ScoreqDomain::Natural),
+        "synthetic" => Ok(ScoreqDomain::Synthetic),
+        other => Err(PyValueError::new_err(format!(
+            "domain must be 'natural' or 'synthetic', got {other:?}"
+        ))),
+    }
+}
+
+#[cfg(feature = "scoreq")]
+fn scoreq_mode(mode: &str) -> PyResult<ScoreqMode> {
+    match mode {
+        "nr" => Ok(ScoreqMode::Nr),
+        "ref" => Ok(ScoreqMode::Ref),
+        other => Err(PyValueError::new_err(format!(
+            "mode must be 'nr' or 'ref', got {other:?}"
         ))),
     }
 }
@@ -85,52 +125,123 @@ fn to_audio(
     Ok(AudioSamples::new(data, rate))
 }
 
-/// Score two raw sample buffers. Private — use ``audio_samples_qoe.visqol``.
+/// Normalise a Python argument — an `audio_samples.AudioSamples` instance or
+/// a path (`str`/`os.PathLike`) — into this crate's own `AudioSamples<f64>`.
+/// `name` identifies the offending argument in error messages.
+fn coerce(py: Python<'_>, obj: &Bound<'_, PyAny>, name: &str) -> PyResult<AudioSamples<'static, f64>> {
+    let audio_samples_mod = PyModule::import(py, "audio_samples")?;
+
+    let audio_obj = if obj.is_instance_of::<PyString>() || obj.hasattr("__fspath__")? {
+        let path = PyModule::import(py, "os")?
+            .call_method1("fspath", (obj,))?
+            .extract::<String>()?;
+        audio_samples_mod
+            .call_method1("read", (path,))
+            .map_err(|e| PyIOError::new_err(e.value(py).to_string()))?
+    } else if obj.is_instance(&audio_samples_mod.getattr("AudioSamples")?)? {
+        obj.clone()
+    } else {
+        return Err(PyTypeError::new_err(format!(
+            "{name} must be an audio_samples.AudioSamples, str, or os.PathLike, got \
+             {}; wrap raw sample arrays with audio_samples.AudioSamples.new_mono(arr, \
+             sample_rate) or new_multi",
+            obj.get_type().name()?
+        )));
+    };
+
+    // as_f64() normalises integer sample formats to [-1, 1].
+    let f64_obj = audio_obj.call_method0("as_f64")?;
+    let rate: u32 = f64_obj.getattr("sample_rate")?.extract()?;
+    // Go through `numpy.asarray` explicitly rather than extracting
+    // `PyArrayLikeDyn` straight from `f64_obj`: for a dynamic-dimension,
+    // `AllowTypeChange` target, `PyArrayLikeDyn` first tries a flat `Vec<T>`
+    // sequence extraction before falling back to the array protocol, which
+    // misinterprets a 2-D `AudioSamples` object.
+    let np_array =
+        PyModule::import(py, "numpy")?.call_method1("asarray", (f64_obj, "float64"))?;
+    let arr: PyArrayLikeDyn<'_, f64, AllowTypeChange> = np_array.extract()?;
+    to_audio(arr.as_array(), rate, name)
+}
+
+/// Compute the ViSQOL score. Private — use ``audio_samples_qoe.visqol``.
 ///
-/// ``reference`` and ``degraded`` are float64 arrays, 1-D mono or 2-D
-/// ``(channels, samples)``, with their sample rates in Hz. ``mode`` is
-/// ``"audio"`` or ``"speech"``. Returns the MOS-LQO score in [1.0, 5.0].
-/// The GIL is released while the score is computed.
+/// ``reference`` and ``degraded`` are each an ``audio_samples.AudioSamples``
+/// instance or a path (``str``/``os.PathLike``); ``mode`` is ``"audio"`` or
+/// ``"speech"``. Returns the MOS-LQO score in [1.0, 5.0]. The GIL is
+/// released while the score is computed.
 #[pyfunction]
-#[pyo3(signature = (reference, reference_rate, degraded, degraded_rate, mode))]
-fn _score(
-    py: Python<'_>,
-    reference: PyArrayLikeDyn<'_, f64, AllowTypeChange>,
-    reference_rate: u32,
-    degraded: PyArrayLikeDyn<'_, f64, AllowTypeChange>,
-    degraded_rate: u32,
-    mode: &str,
-) -> PyResult<f64> {
+#[pyo3(signature = (reference, degraded, mode))]
+fn _score(py: Python<'_>, reference: &Bound<'_, PyAny>, degraded: &Bound<'_, PyAny>, mode: &str) -> PyResult<f64> {
     let opts = options_for_mode(mode)?;
-    let ref_audio = to_audio(reference.as_array(), reference_rate, "reference")?;
-    let deg_audio = to_audio(degraded.as_array(), degraded_rate, "degraded")?;
+    let ref_audio = coerce(py, reference, "reference")?;
+    let deg_audio = coerce(py, degraded, "degraded")?;
     py.detach(|| ref_audio.visqol_with_options(&deg_audio, &opts))
         .map_err(qoe_err)
 }
 
-/// Decode an audio file (WAV/FLAC) with the native Rust reader. Private —
-/// used by ``audio_samples_qoe.visqol`` to handle path arguments.
+/// A loaded SCOREQ model. Private — use ``audio_samples_qoe.Scoreq``.
 ///
-/// Returns ``(samples, sample_rate)`` where ``samples`` is a float64 array,
-/// 1-D for mono or 2-D ``(channels, samples)``, normalised to [-1, 1].
-/// The GIL is released while the file is decoded.
-#[pyfunction]
-fn _read(py: Python<'_>, path: PathBuf) -> PyResult<(Py<PyAny>, u32)> {
-    let audio = py
-        .detach(|| audio_samples_io::read::<_, f64>(&path))
-        .map_err(|e| PyIOError::new_err(e.to_string()))?;
-    let rate = audio.sample_rate().get();
-    let array = match audio.data {
-        AudioData::Mono(_) => {
-            let mono = audio.data.into_mono_data().expect("matched mono above");
-            mono.into_pyarray(py).into_any().unbind()
+/// Wraps the ONNX Runtime session; construction downloads model weights on
+/// first use (~378 MB, cached under ``~/.cache/scoreq/``) and loads the
+/// session, so instances should be created once and reused across calls.
+#[cfg(feature = "scoreq")]
+#[pyclass(name = "_Scoreq")]
+struct PyScoreq {
+    inner: Scoreq,
+}
+
+#[cfg(feature = "scoreq")]
+#[pymethods]
+impl PyScoreq {
+    /// Load the model for `domain` ("natural"/"synthetic") and `mode`
+    /// ("nr"/"ref"). The GIL is released while the model loads.
+    #[new]
+    fn new(py: Python<'_>, domain: &str, mode: &str) -> PyResult<Self> {
+        let domain = scoreq_domain(domain)?;
+        let mode = scoreq_mode(mode)?;
+        let inner = py.detach(|| Scoreq::new(domain, mode)).map_err(qoe_err)?;
+        Ok(Self { inner })
+    }
+
+    #[getter]
+    fn domain(&self) -> &'static str {
+        match self.inner.domain() {
+            ScoreqDomain::Natural => "natural",
+            ScoreqDomain::Synthetic => "synthetic",
         }
-        AudioData::Multi(_) => {
-            let multi = audio.data.into_multi_data().expect("matched multi above");
-            multi.into_pyarray(py).into_any().unbind()
+    }
+
+    #[getter]
+    fn mode(&self) -> &'static str {
+        match self.inner.mode() {
+            ScoreqMode::Nr => "nr",
+            ScoreqMode::Ref => "ref",
         }
-    };
-    Ok((array, rate))
+    }
+
+    /// No-reference MOS prediction. Private — use ``Scoreq.predict``.
+    ///
+    /// ``test`` is an ``audio_samples.AudioSamples`` instance or a path.
+    fn _predict(&mut self, py: Python<'_>, test: &Bound<'_, PyAny>) -> PyResult<f64> {
+        let test_audio = coerce(py, test, "test")?;
+        py.detach(|| self.inner.predict(&test_audio)).map_err(qoe_err)
+    }
+
+    /// Reference-based embedding distance. Private — use ``Scoreq.predict_ref``.
+    ///
+    /// ``test`` and ``reference`` are each an ``audio_samples.AudioSamples``
+    /// instance or a path.
+    fn _predict_ref(
+        &mut self,
+        py: Python<'_>,
+        test: &Bound<'_, PyAny>,
+        reference: &Bound<'_, PyAny>,
+    ) -> PyResult<f64> {
+        let test_audio = coerce(py, test, "test")?;
+        let ref_audio = coerce(py, reference, "reference")?;
+        py.detach(|| self.inner.predict_ref(&test_audio, &ref_audio))
+            .map_err(qoe_err)
+    }
 }
 
 #[pymodule]
@@ -138,6 +249,10 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add("VisqolError", m.py().get_type::<VisqolError>())?;
     m.add_function(wrap_pyfunction!(_score, m)?)?;
-    m.add_function(wrap_pyfunction!(_read, m)?)?;
+    #[cfg(feature = "scoreq")]
+    {
+        m.add("ScoreqError", m.py().get_type::<ScoreqError>())?;
+        m.add_class::<PyScoreq>()?;
+    }
     Ok(())
 }

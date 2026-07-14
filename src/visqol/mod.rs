@@ -265,7 +265,7 @@ fn speech_params(
 /// Extract samples from a mono f64 AudioSamples as a plain Vec.
 /// Panics on non-mono input — callers must run `prepare_audio` first.
 fn mono_samples(audio: &AudioSamples<'_, f64>) -> Vec<f64> {
-    match &audio.data {
+    match audio.data() {
         AudioData::Mono(m) => m.as_view().to_vec(),
         AudioData::Multi(_) => panic!("expected mono audio — call prepare_audio first"),
     }

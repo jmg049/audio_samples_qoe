@@ -1,15 +1,16 @@
 Input Types
 ===========
 
-:func:`audio_samples_qoe.visqol` accepts two kinds of input for each signal
-argument: a file path or an in-memory :class:`audio_samples.AudioSamples`. Any
-combination across the two arguments is valid.
+:func:`audio_samples_qoe.visqol` and :class:`audio_samples_qoe.Scoreq` accept
+two kinds of input for each signal argument: a file path or an in-memory
+:class:`audio_samples.AudioSamples`. Any combination across arguments is
+valid.
 
 File Paths
 ----------
 
-Pass a ``str`` or any ``os.PathLike`` (including ``pathlib.Path``). The file is
-decoded by the native Rust reader, so no Python audio library is needed.
+Pass a ``str`` or any ``os.PathLike`` (including ``pathlib.Path``). The file
+is decoded with ``audio_samples.read()``.
 
 .. code-block:: python
 

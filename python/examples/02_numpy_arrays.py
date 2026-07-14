@@ -40,7 +40,11 @@ print(f"float32 mono,  σ=0.05:  MOS-LQO = {score:.4f}")
 # ── int16 PCM ─────────────────────────────────────────────────────────────────
 
 clean_i16 = (clean_f64 * 32767).astype(np.int16)
-noisy_i16 = np.clip(clean_i16 + rng.integers(-1638, 1638, clean_i16.shape, dtype=np.int16), -32768, 32767).astype(np.int16)
+noisy_i16 = np.clip(
+    clean_i16 + rng.integers(-1638, 1638, clean_i16.shape, dtype=np.int16),
+    -32768,
+    32767,
+).astype(np.int16)
 
 score = visqol(
     AudioSamples.new_mono(clean_i16, RATE),
@@ -50,9 +54,9 @@ print(f"int16 PCM,     ~5% noise: MOS-LQO = {score:.4f}")
 
 # ── stereo input (mixed to mono) ─────────────────────────────────────────────
 
-left  = np.sin(2 * np.pi * 440 * t)
+left = np.sin(2 * np.pi * 440 * t)
 right = np.sin(2 * np.pi * 880 * t)
-stereo_clean = np.stack([left, right])                            # shape (2, N)
+stereo_clean = np.stack([left, right])  # shape (2, N)
 stereo_noisy = stereo_clean + rng.normal(0, 0.05, stereo_clean.shape)
 
 score = visqol(

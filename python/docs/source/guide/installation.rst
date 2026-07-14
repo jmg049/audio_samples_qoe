@@ -31,5 +31,8 @@ Building from source requires a Rust toolchain (1.87 or newer) and
 
 ``maturin develop`` builds the extension and installs it into the active
 virtual environment. The project is a single Rust crate; the Python bindings
-are compiled behind its ``python`` feature, which maturin enables
-automatically.
+are compiled behind its ``python`` feature, and :class:`~audio_samples_qoe.Scoreq`
+behind its ``scoreq`` feature (which pulls in the ``ort`` ONNX Runtime
+dependency) — both are enabled automatically by the ``pyproject.toml``
+maturin configuration. If :class:`~audio_samples_qoe.Scoreq` is unavailable
+after a custom build, it was built without the ``scoreq`` feature.

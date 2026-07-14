@@ -15,7 +15,9 @@ from audio_samples_qoe import VisqolError, visqol
 def main() -> None:
     parser = argparse.ArgumentParser(description="ViSQOL file scorer")
     parser.add_argument("reference", type=Path, help="Clean reference file (WAV/FLAC)")
-    parser.add_argument("degraded", type=Path, help="Degraded file to evaluate (WAV/FLAC)")
+    parser.add_argument(
+        "degraded", type=Path, help="Degraded file to evaluate (WAV/FLAC)"
+    )
     parser.add_argument(
         "--mode",
         choices=["audio", "speech"],

@@ -81,11 +81,15 @@ let mos = model.predict(&test)?;
 ### Python
 
 ```python
-from audio_samples_qoe import visqol
+from audio_samples_qoe import visqol, Scoreq
 
 # Files or audio_samples.AudioSamples, in any combination.
 score = visqol("reference.wav", "degraded.wav")
 score = visqol("reference.wav", "degraded.wav", mode="speech")
+
+# Construct once and reuse; loading the model is expensive.
+model = Scoreq(domain="natural", mode="nr")
+mos = model.predict("degraded.wav")
 ```
 
 See [`python/README.md`](python/README.md) and the

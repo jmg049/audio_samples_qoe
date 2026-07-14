@@ -1,8 +1,10 @@
 Error Handling
 ==============
 
-:func:`audio_samples_qoe.visqol` raises one of four exception types depending
-on what went wrong.
+:func:`audio_samples_qoe.visqol` and :class:`audio_samples_qoe.Scoreq` raise
+the same argument-validation exceptions, plus a metric-specific pipeline
+exception (:class:`~audio_samples_qoe.VisqolError` or
+:class:`~audio_samples_qoe.ScoreqError`).
 
 TypeError: wrong argument type
 ------------------------------
@@ -65,6 +67,23 @@ too short to extract a single analysis patch.
 
 - Audio mode: ~0.6 s at 48 kHz
 - Speech mode: ~0.5 s at 16 kHz
+
+ScoreqError: pipeline failure or wrong mode
+--------------------------------------------
+
+Raised when the SCOREQ model fails to load, or when :meth:`~audio_samples_qoe.Scoreq.predict`
+is called on a ``"ref"``-mode model (or :meth:`~audio_samples_qoe.Scoreq.predict_ref`
+on an ``"nr"``-mode model).
+
+.. code-block:: python
+
+   from audio_samples_qoe import Scoreq, ScoreqError
+
+   model = Scoreq(domain="natural", mode="nr")
+   try:
+       model.predict_ref(test, reference)
+   except ScoreqError as e:
+       print(f"Wrong mode: {e}")
 
 Defensive Pattern
 -----------------
